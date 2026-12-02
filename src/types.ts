@@ -1,4 +1,20 @@
 export type HookCallback = (...arguments_: any) => Promise<void> | void;
+export interface CallHookOptions {
+  /**
+   * Maximum duration (in milliseconds) for the whole hook chain.
+   *
+   * Once it expires, no further hooks are started and the chain rejects with
+   * a `HookTimeoutError`. Hooks that are already running are not interrupted.
+   */
+  timeout?: number;
+  /**
+   * An `AbortSignal` to stop the chain early.
+   *
+   * When aborted, no further hooks are started and the chain rejects with a
+   * `HookTimeoutError` (`reason: "aborted"`). Running hooks are not interrupted.
+   */
+  signal?: AbortSignal;
+}
 export interface Hooks {
   [key: string]: HookCallback;
 }

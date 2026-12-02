@@ -1,6 +1,14 @@
 export { Hookable, HookableCore, createHooks } from "./hookable.ts";
 
-export { flatHooks, mergeHooks, parallelCaller, serial, serialCaller } from "./utils.ts";
+export {
+  flatHooks,
+  mergeHooks,
+  parallelCaller,
+  serial,
+  serialCaller,
+  serialTaskCaller,
+  HookTimeoutError,
+} from "./utils.ts";
 
 export * from "./debugger.ts";
 

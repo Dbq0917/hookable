@@ -1,7 +1,14 @@
 // @ts-nocheck
 import vm from "node:vm";
 import { describe, test, beforeEach, expect, vi } from "vitest";
-import { Hookable, HookableCore, flatHooks, mergeHooks } from "../src/index.ts";
+import {
+  Hookable,
+  HookableCore,
+  HookTimeoutError,
+  flatHooks,
+  mergeHooks,
+  serialTaskCaller,
+} from "../src/index.ts";
 
 describe("HookableCore", () => {
   test("basic functionality", async () => {
@@ -489,5 +496,97 @@ describe("hookable", () => {
     });
     await hooks2.callHook("t", order);
     expect(order).toEqual(["first", "second"]);
+  });
+});
+
+describe("hook timeout", () => {
+  test("skips remaining hooks after timeout without interrupting the running one", async () => {
+    const hooks = new Hookable();
+    const order: string[] = [];
+    hooks.hook("test", async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      order.push("slow-done");
+    });
+    hooks.hook("test", () => {
+      order.push("second");
+    });
+    hooks.hook("test", () => {
+      order.push("third");
+    });
+
+    const error = await hooks
+      .callHookWith((h, args, name) => serialTaskCaller(h, args, name, { timeout: 10 }), "test", [])
+      .catch((error_) => error_);
+
+    expect(error).toBeInstanceOf(HookTimeoutError);
+    expect(error.hookName).toBe("test");
+    expect(error.started).toBe(1);
+    expect(error.reason).toBe("timeout");
+    expect(order).toEqual([]);
+
+    // The running hook is not interrupted: its side effects still land,
+    // but the chain does not resume afterwards.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(order).toEqual(["slow-done"]);
+  });
+
+  test("stops starting new hooks when the signal aborts", async () => {
+    const hooks = new Hookable();
+    const controller = new AbortController();
+    const order: string[] = [];
+    hooks.hook("test", async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      order.push("first");
+      controller.abort();
+    });
+    hooks.hook("test", () => {
+      order.push("second");
+    });
+
+    const error = await hooks
+      .callHookWith(
+        (h, args, name) => serialTaskCaller(h, args, name, { signal: controller.signal }),
+        "test",
+        [],
+      )
+      .catch((error_) => error_);
+
+    expect(error).toBeInstanceOf(HookTimeoutError);
+    expect(error.hookName).toBe("test");
+    expect(error.started).toBe(1);
+    expect(error.reason).toBe("aborted");
+
+    // The aborted chain never starts the next hook, even after the
+    // currently running hook settles.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(order).toEqual(["first"]);
+  });
+
+  test("resolves within the timeout and clears its timer", async () => {
+    vi.useFakeTimers();
+    try {
+      const hooks = new Hookable();
+      const order: string[] = [];
+      hooks.hook("test", async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        order.push("first");
+      });
+      hooks.hook("test", () => {
+        order.push("second");
+      });
+
+      const promise = hooks.callHookWith(
+        (h, args, name) => serialTaskCaller(h, args, name, { timeout: 1000 }),
+        "test",
+        [],
+      );
+      await vi.advanceTimersByTimeAsync(10);
+      await promise;
+
+      expect(order).toEqual(["first", "second"]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

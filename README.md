@@ -169,6 +169,26 @@ If you need custom control over how hooks are called, you can provide a custom f
 - `args`: Array of arguments that should be passed each time calling a hook
 - `name`: Name of the hook
 
+### Hook timeout
+
+The built-in `serialTaskCaller` accepts an optional `options` object with a `timeout` (in milliseconds) and/or an `AbortSignal`. Once the deadline is reached, no further hooks are started and the chain rejects with a `HookTimeoutError` (exposing `hookName`, `started` and `reason`). Hooks that are already running are never interrupted, so their side effects still complete.
+
+```js
+import { serialTaskCaller, HookTimeoutError } from "hookable";
+
+try {
+  await hookable.callHookWith(
+    (hooks, args, name) => serialTaskCaller(hooks, args, name, { timeout: 1000 }),
+    "my:hook",
+    [],
+  );
+} catch (error) {
+  if (error instanceof HookTimeoutError) {
+    console.error(error.hookName, error.started, error.reason);
+  }
+}
+```
+
 ### `deprecateHook (old, name)`
 
 Deprecate hook called `old` in favor of `name` hook.

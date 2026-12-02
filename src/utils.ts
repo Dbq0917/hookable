@@ -1,4 +1,24 @@
-import type { NestedHooks, HookCallback } from "./types.ts";
+import type { NestedHooks, HookCallback, CallHookOptions } from "./types.ts";
+
+export class HookTimeoutError extends Error {
+  /** Name of the hook whose chain was stopped */
+  hookName: string;
+  /** Number of hooks that had already been started when the chain stopped */
+  started: number;
+  /** Why the chain was stopped */
+  reason: "timeout" | "aborted";
+
+  constructor(hookName: string, started: number, reason: "timeout" | "aborted") {
+    super(
+      `Hook "${hookName}" ${reason === "timeout" ? "timed out" : "aborted"} ` +
+        `(${started} hook(s) started)`,
+    );
+    this.name = "HookTimeoutError";
+    this.hookName = hookName;
+    this.started = started;
+    this.reason = reason;
+  }
+}
 
 export function flatHooks<T>(
   configHooks: NestedHooks<T>,
@@ -94,9 +114,14 @@ export function serialTaskCaller(
   hooks: HookCallback[],
   args: any[],
   name: string,
+  options?: CallHookOptions,
 ): Promise<any> | void {
   if (hooks.length > 0) {
-    return callHooks(hooks, args, 0, createTask(name));
+    const task = createTask(name);
+    if (options && (options.timeout !== undefined || options.signal)) {
+      return callHooksWithTimeout(hooks, args, 0, task, name, options);
+    }
+    return callHooks(hooks, args, 0, task);
   }
 }
 
@@ -130,4 +155,84 @@ export function callEachWith(callbacks: Array<(arg0: any) => any>, arg0?: any): 
   for (const callback of [...callbacks]) {
     callback(arg0);
   }
+}
+
+// Internal helpers
+
+const STOPPED = /* @__PURE__ */ Symbol("hookable:stopped");
+
+function callHooksWithTimeout(
+  hooks: HookCallback[],
+  args: any[],
+  startIndex: number,
+  task: ReturnType<CreateTask> | undefined,
+  name: string,
+  options: CallHookOptions,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let started = 0;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const cleanup = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      options.signal?.removeEventListener("abort", onAbort);
+    };
+
+    const stop = (reason: "timeout" | "aborted") => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      reject(new HookTimeoutError(name, started, reason));
+    };
+
+    const onAbort = () => stop("aborted");
+
+    if (options.timeout !== undefined) {
+      timer = setTimeout(() => stop("timeout"), options.timeout);
+      // Never keep the process alive just for this timer
+      (timer as any).unref?.();
+    }
+    if (options.signal) {
+      if (options.signal.aborted) {
+        stop("aborted");
+        return;
+      }
+      options.signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    // Count started hooks and refuse to start new ones once settled.
+    // Running hooks are never interrupted: the chain below simply stops
+    // iterating, so their side effects still land.
+    const guardedTask: ReturnType<CreateTask> = {
+      run: (fn) => {
+        if (settled) {
+          // eslint-disable-next-line no-throw-literal
+          throw STOPPED;
+        }
+        started += 1;
+        return task ? task.run(fn) : fn();
+      },
+    };
+
+    Promise.resolve(callHooks(hooks, args, startIndex, guardedTask)).then(
+      () => {
+        settled = true;
+        cleanup();
+        resolve();
+      },
+      (error) => {
+        if (error !== STOPPED) {
+          settled = true;
+          cleanup();
+          reject(error);
+        }
+      },
+    );
+  });
 }

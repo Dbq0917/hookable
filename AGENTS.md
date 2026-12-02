@@ -8,7 +8,7 @@ Lightweight, type-safe, zero-dependency awaitable hook system.
 
 - **Type:** ESM-only (`"type": "module"`)
 - **Runtime deps:** None
-- **Bundle size:** Hookable < 3KB, HookableCore < 630B gzipped
+- **Bundle size:** Hookable < 4KB, HookableCore < 650B (gzip limits enforced in `test/bundle.test.ts`)
 
 Two classes:
 
@@ -33,11 +33,20 @@ src/
 export { Hookable, HookableCore, createHooks }
 
 // Utilities
-export { flatHooks, mergeHooks, parallelCaller, serial, serialCaller }
+export { flatHooks, mergeHooks, parallelCaller, serial, serialCaller, serialTaskCaller }
+
+// Errors
+export { HookTimeoutError }
 
 // Debugger
 export { createDebugger }
 ```
+
+## Hook Timeout
+
+- `serialTaskCaller(hooks, args, name, options?)` accepts `{ timeout, signal }` (`CallHookOptions` in `types.ts`)
+- On deadline/abort the chain rejects with `HookTimeoutError` (`hookName`, `started`, `reason`); remaining hooks are skipped, running hooks are never interrupted
+- Supervised iteration lives in `callHooksWithTimeout` (internal, end of `utils.ts`) and reuses `callHooks` via a guarded task, so `HookableCore` bundle size is unaffected
 
 ## Development
 
